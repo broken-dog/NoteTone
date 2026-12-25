@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HexFormat;
@@ -24,6 +25,9 @@ public final class ResourcePackBuilder {
 
     /** Minecraft 1.21.11 资源包格式；1.21.9+ 使用 min_format/max_format。 */
     public static final int PACK_FORMAT = 75;
+
+    // 固定 ZIP 条目的本地时间，避免构建时间和系统时区影响资源包哈希。
+    private static final LocalDateTime ZIP_ENTRY_TIME = LocalDateTime.of(2000, 1, 1, 0, 0);
 
     private final Path resourcePackDirectory;
 
@@ -113,7 +117,9 @@ public final class ResourcePackBuilder {
         try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(zipFile))) {
             for (Path file : files) {
                 String entryName = sourceDirectory.relativize(file).toString().replace('\\', '/');
-                out.putNextEntry(new ZipEntry(entryName));
+                ZipEntry entry = new ZipEntry(entryName);
+                entry.setTimeLocal(ZIP_ENTRY_TIME);
+                out.putNextEntry(entry);
                 Files.copy(file, out);
                 out.closeEntry();
             }

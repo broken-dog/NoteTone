@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.time.LocalDateTime;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -74,6 +75,28 @@ class ResourcePackBuilderTest {
         assertEquals(0.8F / 3.0F, sound0.get("volume").getAsFloat(), 0.0001F);
         assertEquals(0.8F, sound0.get("volume").getAsFloat() * 3.0F, 0.0001F);
         assertEquals(48, sound0.get("attenuation_distance").getAsInt());
+    }
+
+    @Test
+    void rebuildingUnchangedPackPreservesZipBytesAndHash() throws Exception {
+        Path pianoDir = Files.createDirectories(tempDir.resolve("instruments/piano"));
+        Files.write(pianoDir.resolve("00.ogg"), new byte[]{'O', 'g', 'g', 'S'});
+        List<Instrument> instruments = List.of(TestInstruments.instrument("piano", 1.0F, pianoDir, 0));
+        ResourcePackBuilder builder = new ResourcePackBuilder(tempDir);
+
+        PackArtifact first = builder.build(instruments);
+        byte[] original = Files.readAllBytes(first.zipFile());
+        PackArtifact rebuilt = builder.build(instruments);
+
+        assertArrayEquals(original, Files.readAllBytes(rebuilt.zipFile()));
+        assertEquals(first.sha1(), rebuilt.sha1());
+        // 连续两次构建可能落在同一 ZIP 时间刻度内，直接检查每个条目的时间。
+        try (ZipInputStream zip = new ZipInputStream(Files.newInputStream(rebuilt.zipFile()))) {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                assertEquals(LocalDateTime.of(2000, 1, 1, 0, 0), entry.getTimeLocal(), entry.getName());
+            }
+        }
     }
 
     @Test
