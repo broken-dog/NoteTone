@@ -1,0 +1,8 @@
+name: NoteTone
+version: '${version}'
+
+main: io.github.broken_dog.notetone.NoteTone
+api-version: '1.21.11'
+load: POSTWORLD
+
+authors: [ broken-dog ]
