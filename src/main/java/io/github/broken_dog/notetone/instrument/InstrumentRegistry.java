@@ -75,6 +75,16 @@ public final class InstrumentRegistry {
         return byName.values();
     }
 
+    public List<Material> blocksFor(Instrument instrument) {
+        List<Material> blocks = new ArrayList<>();
+        for (Map.Entry<Material, Instrument> entry : byBlock.entrySet()) {
+            if (entry.getValue() == instrument) {
+                blocks.add(entry.getKey());
+            }
+        }
+        return blocks;
+    }
+
     public int mappedBlockCount() {
         return byBlock.size();
     }

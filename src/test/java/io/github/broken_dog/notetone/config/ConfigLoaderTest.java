@@ -99,9 +99,7 @@ class ConfigLoaderTest {
         Files.writeString(file, "instruments: [unclosed");
         TestLog log = new TestLog();
 
-        YamlConfiguration config = ConfigLoader.readConfigFile(file.toFile(), log.logger);
-
-        assertTrue(config.getKeys(false).isEmpty());
+        assertTrue(ConfigLoader.readConfigFile(file.toFile(), log.logger).isEmpty());
         assertTrue(log.messages.stream().anyMatch(m -> m.contains("无法读取配置文件")));
     }
 

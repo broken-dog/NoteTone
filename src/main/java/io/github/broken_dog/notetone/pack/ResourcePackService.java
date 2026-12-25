@@ -15,6 +15,7 @@ import org.bukkit.event.player.PlayerJoinEvent;
 
 import java.net.URI;
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.logging.Logger;
 
@@ -26,26 +27,54 @@ public final class ResourcePackService implements Listener {
 
     private static final UUID PACK_ID = UUID.fromString("7a1c9e3d-5b62-4f4a-9d8e-6c2b1a0f3e57");
 
-    private final ResourcePackSettings settings;
-    private final ResourcePackHost host;
+    private final Path zipFile;
+    private final String serverIp;
     private final Logger logger;
     private final ResourcePackCallback callback = this::onPackStatus;
+
+    private ResourcePackSettings settings;
+    private ResourcePackHost host;
 
     private volatile PackArtifact currentArtifact;
     private volatile String lastPushedSha1;
 
     public ResourcePackService(ResourcePackSettings settings, Path zipFile, String serverIp, Logger logger) {
-        this.settings = settings;
-        this.host = new ResourcePackHost(settings, serverIp, zipFile, logger);
+        this.settings = Objects.requireNonNull(settings, "settings");
+        this.zipFile = zipFile;
+        this.serverIp = serverIp;
         this.logger = logger;
     }
 
     public void start() {
+        host = new ResourcePackHost(settings, serverIp, zipFile, logger);
         host.start();
     }
 
     public void stop() {
-        host.stop();
+        if (host != null) {
+            host.stop();
+            host = null;
+        }
+    }
+
+    public String packUrl() {
+        return host == null ? null : host.packUrl();
+    }
+
+    /**
+     * 配置重载时应用新的资源包设置；只有托管相关设置变化时才重启内置 HTTP 服务。
+     */
+    public void reconfigure(ResourcePackSettings newSettings) {
+        Objects.requireNonNull(newSettings, "newSettings");
+        boolean hostingChanged = !sameHosting(settings, newSettings);
+        settings = newSettings;
+        if (!hostingChanged) {
+            return;
+        }
+        stop();
+        start();
+        // 地址变化后，即使资源包内容不变也需要重新下发
+        lastPushedSha1 = null;
     }
 
     /**
@@ -57,7 +86,7 @@ public final class ResourcePackService implements Listener {
             logger.info("当前没有可下发的自定义音色，跳过资源包下发");
             return;
         }
-        if (host.packUrl() == null) {
+        if (packUrl() == null) {
             return;
         }
         if (artifact.sha1().equals(lastPushedSha1)) {
@@ -85,7 +114,7 @@ public final class ResourcePackService implements Listener {
     }
 
     private boolean sendToPlayer(Player player, PackArtifact artifact) {
-        String url = host.packUrl();
+        String url = packUrl();
         if (url == null) {
             return false;
         }
@@ -121,5 +150,13 @@ public final class ResourcePackService implements Listener {
         } else {
             logger.warning("玩家 " + who + " 的资源包未成功加载: " + status);
         }
+    }
+
+    private static boolean sameHosting(ResourcePackSettings a, ResourcePackSettings b) {
+        return Objects.equals(a.publicUrl(), b.publicUrl())
+                && Objects.equals(a.bindAddress(), b.bindAddress())
+                && a.port() == b.port()
+                && Objects.equals(a.path(), b.path())
+                && Objects.equals(a.advertisedHost(), b.advertisedHost());
     }
 }

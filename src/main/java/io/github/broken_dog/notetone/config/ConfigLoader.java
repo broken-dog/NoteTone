@@ -10,6 +10,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
 
@@ -32,17 +33,17 @@ public final class ConfigLoader {
     }
 
     /**
-     * 读取 config.yml；文件无法解析时返回空配置，保证插件仍可继续启动。
+     * 读取 config.yml；文件无法解析时记录错误并返回空结果，由调用方决定保留旧状态还是使用默认值。
      */
-    public static YamlConfiguration readConfigFile(File file, Logger logger) {
+    public static Optional<YamlConfiguration> readConfigFile(File file, Logger logger) {
         YamlConfiguration config = new YamlConfiguration();
         try {
             config.load(file);
         } catch (IOException | InvalidConfigurationException e) {
             logger.severe("无法读取配置文件 " + file.getName() + "：" + e.getMessage());
-            return new YamlConfiguration();
+            return Optional.empty();
         }
-        return config;
+        return Optional.of(config);
     }
 
     public static List<InstrumentConfig> loadInstruments(YamlConfiguration config, Logger logger) {
