@@ -4,6 +4,7 @@ import io.github.broken_dog.notetone.instrument.Instrument;
 import io.github.broken_dog.notetone.instrument.InstrumentRegistry;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.Note;
 import org.bukkit.Particle;
 import org.bukkit.SoundCategory;
 import org.bukkit.World;
@@ -14,6 +15,8 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.block.NotePlayEvent;
 
 import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -29,6 +32,8 @@ public final class NoteBlockListener implements Listener {
             Material.PIGLIN_HEAD,
             Material.DRAGON_HEAD
     );
+
+    private static final Map<Note, Integer> NOTE_INDICES = createNoteIndices();
 
     private final Supplier<InstrumentRegistry> registry;
 
@@ -48,8 +53,8 @@ public final class NoteBlockListener implements Listener {
             return;
         }
 
-        int note = event.getNote().getId();
-        if (!instrument.isNoteAvailable(note)) {
+        int note = playableNoteIndex(instrument, event.getNote());
+        if (note < 0) {
             return;
         }
 
@@ -61,6 +66,20 @@ public final class NoteBlockListener implements Listener {
         world.playSound(soundPosition, instrument.soundEventKey(note), SoundCategory.RECORDS,
                 Instrument.PLAYBACK_VOLUME, 1.0F);
         spawnNoteParticle(world, noteBlock, note);
+    }
+
+    private static Map<Note, Integer> createNoteIndices() {
+        Map<Note, Integer> indices = new HashMap<>();
+        for (int i = Instrument.LOWEST_NOTE; i <= Instrument.HIGHEST_NOTE; i++) {
+            indices.put(new Note(i), i);
+        }
+        return Map.copyOf(indices);
+    }
+
+    /** 未映射或缺少采样时返回 -1，保留原版播放。 */
+    static int playableNoteIndex(Instrument instrument, Note note) {
+        int index = NOTE_INDICES.getOrDefault(note, -1);
+        return instrument.isNoteAvailable(index) ? index : -1;
     }
 
     private static boolean hasHeadAbove(Block noteBlock) {
