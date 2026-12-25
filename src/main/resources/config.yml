@@ -1,0 +1,15 @@
+# NoteTone 配置文件
+#
+# instruments：音色映射
+#   键名 = 音色名（仅小写字母、数字、下划线和连字符），对应目录 instruments/<音色名>/
+#   每种音色需要 25 个音频文件：00.ogg ~ 24.ogg（音高 0~24）
+#   blocks：音符盒下方放置这些原版方块时，使用该音色
+#   volume：可选，未配置时使用内置默认值 1.0，取值范围 (0, 1]
+#
+# 示例：
+# instruments:
+#   piano:
+#     blocks:
+#       - DIAMOND_BLOCK
+#     volume: 0.8
+instruments: {}
