@@ -6,6 +6,8 @@ import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.logging.Logger;
@@ -15,6 +17,16 @@ public final class ConfigLoader {
 
     private static final Pattern INSTRUMENT_NAME = Pattern.compile("[a-z0-9_-]+");
     private static final float DEFAULT_VOLUME = 1.0F;
+
+    private static final boolean DEFAULT_PACK_REQUIRED = false;
+    private static final String DEFAULT_PACK_PROMPT = "NoteTone 音色资源包";
+    private static final String DEFAULT_PUBLIC_URL = "";
+    private static final String DEFAULT_BIND_ADDRESS = "0.0.0.0";
+    private static final int DEFAULT_PORT = 8123;
+    private static final String DEFAULT_PATH = "/notetone/notetone-resourcepack.zip";
+    private static final String DEFAULT_ADVERTISED_HOST = "";
+    private static final Pattern PACK_PATH = Pattern.compile("/[A-Za-z0-9._~/-]*");
+    private static final Pattern HOST_PATTERN = Pattern.compile("[A-Za-z0-9._:\\[\\]-]+");
 
     private ConfigLoader() {
     }
@@ -95,5 +107,151 @@ public final class ConfigLoader {
             return DEFAULT_VOLUME;
         }
         return (float) value;
+    }
+
+    public static ResourcePackSettings loadResourcePack(YamlConfiguration config, Logger logger) {
+        Object raw = config.get("resource-pack");
+        if (raw == null) {
+            return defaultResourcePack();
+        }
+        if (!(raw instanceof ConfigurationSection section)) {
+            logger.warning("配置项 resource-pack 必须是一个映射，已使用默认值");
+            return defaultResourcePack();
+        }
+        return new ResourcePackSettings(
+                readPackRequired(section, logger),
+                readPackPrompt(section, logger),
+                readPublicUrl(section, logger),
+                readBindAddress(section, logger),
+                readPort(section, logger),
+                readPath(section, logger),
+                readAdvertisedHost(section, logger)
+        );
+    }
+
+    private static ResourcePackSettings defaultResourcePack() {
+        return new ResourcePackSettings(
+                DEFAULT_PACK_REQUIRED,
+                DEFAULT_PACK_PROMPT,
+                DEFAULT_PUBLIC_URL,
+                DEFAULT_BIND_ADDRESS,
+                DEFAULT_PORT,
+                DEFAULT_PATH,
+                DEFAULT_ADVERTISED_HOST
+        );
+    }
+
+    private static boolean readPackRequired(ConfigurationSection section, Logger logger) {
+        if (!section.contains("required")) {
+            return DEFAULT_PACK_REQUIRED;
+        }
+        if (section.get("required") instanceof Boolean required) {
+            return required;
+        }
+        logger.warning("resource-pack.required 必须是 true 或 false，已使用默认值 false");
+        return DEFAULT_PACK_REQUIRED;
+    }
+
+    private static String readPackPrompt(ConfigurationSection section, Logger logger) {
+        if (!section.contains("prompt")) {
+            return DEFAULT_PACK_PROMPT;
+        }
+        Object raw = section.get("prompt");
+        if (raw == null) {
+            return "";
+        }
+        if (!(raw instanceof String prompt)) {
+            logger.warning("resource-pack.prompt 必须是字符串，已使用默认值");
+            return DEFAULT_PACK_PROMPT;
+        }
+        return prompt.trim();
+    }
+
+    private static String readPublicUrl(ConfigurationSection section, Logger logger) {
+        if (!section.contains("public-url")) {
+            return DEFAULT_PUBLIC_URL;
+        }
+        if (!(section.get("public-url") instanceof String value)) {
+            logger.warning("resource-pack.public-url 必须是字符串，已忽略");
+            return DEFAULT_PUBLIC_URL;
+        }
+        String url = value.trim();
+        if (url.isEmpty()) {
+            return "";
+        }
+        boolean valid = false;
+        try {
+            URI uri = new URI(url);
+            String scheme = uri.getScheme();
+            valid = uri.getHost() != null
+                    && ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme));
+        } catch (URISyntaxException ignored) {
+            // 视为无效地址
+        }
+        if (!valid) {
+            logger.warning("resource-pack.public-url 不是有效的 http/https 地址，已忽略（将使用内置 HTTP 服务）");
+            return DEFAULT_PUBLIC_URL;
+        }
+        return url;
+    }
+
+    private static String readBindAddress(ConfigurationSection section, Logger logger) {
+        if (!section.contains("bind-address")) {
+            return DEFAULT_BIND_ADDRESS;
+        }
+        if (!(section.get("bind-address") instanceof String value) || value.isBlank()) {
+            logger.warning("resource-pack.bind-address 必须是非空字符串，已使用默认值 " + DEFAULT_BIND_ADDRESS);
+            return DEFAULT_BIND_ADDRESS;
+        }
+        return value.trim();
+    }
+
+    private static int readPort(ConfigurationSection section, Logger logger) {
+        if (!section.contains("port")) {
+            return DEFAULT_PORT;
+        }
+        if (section.get("port") instanceof Number number) {
+            double value = number.doubleValue();
+            int port = number.intValue();
+            if (value == port && port >= 1 && port <= 65535) {
+                return port;
+            }
+        }
+        logger.warning("resource-pack.port 必须是 1~65535 的整数，已使用默认值 " + DEFAULT_PORT);
+        return DEFAULT_PORT;
+    }
+
+    private static String readPath(ConfigurationSection section, Logger logger) {
+        if (!section.contains("path")) {
+            return DEFAULT_PATH;
+        }
+        if (section.get("path") instanceof String value && PACK_PATH.matcher(value.trim()).matches()) {
+            return value.trim();
+        }
+        logger.warning("resource-pack.path 必须以 / 开头且只包含字母、数字和 . _ ~ / -，已使用默认值 " + DEFAULT_PATH);
+        return DEFAULT_PATH;
+    }
+
+    private static String readAdvertisedHost(ConfigurationSection section, Logger logger) {
+        if (!section.contains("advertised-host")) {
+            return DEFAULT_ADVERTISED_HOST;
+        }
+        Object raw = section.get("advertised-host");
+        if (raw == null) {
+            return "";
+        }
+        if (!(raw instanceof String value)) {
+            logger.warning("resource-pack.advertised-host 必须是字符串，已忽略");
+            return DEFAULT_ADVERTISED_HOST;
+        }
+        String host = value.trim();
+        if (host.isEmpty()) {
+            return "";
+        }
+        if (!HOST_PATTERN.matcher(host).matches()) {
+            logger.warning("resource-pack.advertised-host 不是有效的主机名或 IP，已忽略");
+            return DEFAULT_ADVERTISED_HOST;
+        }
+        return host;
     }
 }

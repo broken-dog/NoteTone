@@ -1,5 +1,25 @@
 # NoteTone 配置文件
-#
+
+# resource-pack：资源包下发
+resource-pack:
+
+  # 是否要求玩家必须接受资源包，默认 false
+  required: false
+
+  # 完整的资源包下载地址（http/https）。填写后客户端从该地址下载，插件不再启动内置 HTTP 服务
+  public-url: ""
+
+  # 资源包提示文字；留空则不显示提示
+  prompt: "NoteTone 音色资源包"
+
+  # 内置 HTTP 服务的参数
+  bind-address: 0.0.0.0
+  port: 8123
+  path: /notetone/notetone-resourcepack.zip
+
+  # 写入下发 URL 的主机名或 IP；留空时使用服务端配置的 server-ip
+  advertised-host: ""
+
 # instruments：音色映射
 #   键名 = 音色名（仅小写字母、数字、下划线和连字符），对应目录 instruments/<音色名>/
 #   每种音色需要 25 个音频文件：00.ogg ~ 24.ogg（音高 0~24）

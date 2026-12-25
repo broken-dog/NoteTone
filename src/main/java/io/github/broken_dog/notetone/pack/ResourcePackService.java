@@ -1,0 +1,125 @@
+package io.github.broken_dog.notetone.pack;
+
+import io.github.broken_dog.notetone.config.ResourcePackSettings;
+import net.kyori.adventure.audience.Audience;
+import net.kyori.adventure.resource.ResourcePackCallback;
+import net.kyori.adventure.resource.ResourcePackInfo;
+import net.kyori.adventure.resource.ResourcePackRequest;
+import net.kyori.adventure.resource.ResourcePackStatus;
+import net.kyori.adventure.text.Component;
+import org.bukkit.Bukkit;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerJoinEvent;
+
+import java.net.URI;
+import java.nio.file.Path;
+import java.util.UUID;
+import java.util.logging.Logger;
+
+/**
+ * 资源包下发：玩家进服时发送；资源包重新生成且哈希变化时向在线玩家重发。
+ * 固定 UUID 让客户端把新包当作同一资源包的更新，客户端不受影响的其它资源包保持原样。
+ */
+public final class ResourcePackService implements Listener {
+
+    private static final UUID PACK_ID = UUID.fromString("7a1c9e3d-5b62-4f4a-9d8e-6c2b1a0f3e57");
+
+    private final ResourcePackSettings settings;
+    private final ResourcePackHost host;
+    private final Logger logger;
+    private final ResourcePackCallback callback = this::onPackStatus;
+
+    private volatile PackArtifact currentArtifact;
+    private volatile String lastPushedSha1;
+
+    public ResourcePackService(ResourcePackSettings settings, Path zipFile, String serverIp, Logger logger) {
+        this.settings = settings;
+        this.host = new ResourcePackHost(settings, serverIp, zipFile, logger);
+        this.logger = logger;
+    }
+
+    public void start() {
+        host.start();
+    }
+
+    public void stop() {
+        host.stop();
+    }
+
+    /**
+     * 资源包生成或重新生成后调用。哈希未变化时不重复下发。
+     */
+    public void publish(PackArtifact artifact) {
+        this.currentArtifact = artifact;
+        if (artifact == null || artifact.soundCount() == 0) {
+            logger.info("当前没有可下发的自定义音色，跳过资源包下发");
+            return;
+        }
+        if (host.packUrl() == null) {
+            return;
+        }
+        if (artifact.sha1().equals(lastPushedSha1)) {
+            return;
+        }
+        lastPushedSha1 = artifact.sha1();
+
+        int sent = 0;
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            if (sendToPlayer(player, artifact)) {
+                sent++;
+            }
+        }
+        if (sent > 0) {
+            logger.info("已向 " + sent + " 名在线玩家下发资源包（SHA-1 " + artifact.sha1() + "）");
+        }
+    }
+
+    @EventHandler
+    public void onPlayerJoin(PlayerJoinEvent event) {
+        PackArtifact artifact = currentArtifact;
+        if (artifact != null && artifact.soundCount() > 0) {
+            sendToPlayer(event.getPlayer(), artifact);
+        }
+    }
+
+    private boolean sendToPlayer(Player player, PackArtifact artifact) {
+        String url = host.packUrl();
+        if (url == null) {
+            return false;
+        }
+        URI uri;
+        try {
+            uri = URI.create(url);
+        } catch (IllegalArgumentException e) {
+            logger.warning("资源包地址无效，无法下发: " + url);
+            return false;
+        }
+
+        ResourcePackInfo info = ResourcePackInfo.resourcePackInfo(PACK_ID, uri, artifact.sha1());
+        // replace(false)：保留服务器和其他插件已下发的资源包，只叠加 NoteTone 自己的包。
+        ResourcePackRequest.Builder request = ResourcePackRequest.resourcePackRequest()
+                .packs(info)
+                .replace(false)
+                .required(settings.required())
+                .callback(callback);
+        if (settings.prompt() != null && !settings.prompt().isBlank()) {
+            request.prompt(Component.text(settings.prompt()));
+        }
+        player.sendResourcePacks(request.build());
+        return true;
+    }
+
+    private void onPackStatus(UUID id, ResourcePackStatus status, Audience audience) {
+        if (status.intermediate()) {
+            return;
+        }
+        String who = audience instanceof Player player ? player.getName() : audience.toString();
+        if (status == ResourcePackStatus.SUCCESSFULLY_LOADED) {
+            logger.info("玩家 " + who + " 已成功加载资源包");
+        } else {
+            logger.warning("玩家 " + who + " 的资源包未成功加载: " + status);
+        }
+    }
+}

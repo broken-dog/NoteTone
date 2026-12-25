@@ -31,6 +31,10 @@ public final class ResourcePackBuilder {
         this.resourcePackDirectory = dataFolder.resolve("resourcepack");
     }
 
+    public Path zipFile() {
+        return resourcePackDirectory.resolve("notetone-resourcepack.zip");
+    }
+
     public PackArtifact build(Collection<Instrument> instruments) throws IOException {
         Path generated = resourcePackDirectory.resolve("generated");
         deleteRecursively(generated);
@@ -64,7 +68,7 @@ public final class ResourcePackBuilder {
         Files.writeString(assetsDirectory.resolve("sounds.json"), soundsJson.toString(), StandardCharsets.UTF_8);
         Files.writeString(generated.resolve("pack.mcmeta"), packMeta(), StandardCharsets.UTF_8);
 
-        Path zipFile = resourcePackDirectory.resolve("notetone-resourcepack.zip");
+        Path zipFile = zipFile();
         Path tempZip = Files.createTempFile(resourcePackDirectory, "notetone-resourcepack", ".zip.tmp");
         try {
             writeZip(generated, tempZip);
