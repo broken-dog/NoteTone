@@ -6,8 +6,14 @@ resource-pack:
   # 是否要求玩家必须接受资源包，默认 false
   required: false
 
-  # 完整的资源包下载地址（http/https）。填写后客户端从该地址下载，插件不再启动内置 HTTP 服务
+  # 客户端使用的完整下载地址（http/https），留空时尝试生成内置服务地址。
+  # 地址格式错误时停用内置 HTTP 和资源包下发，不会自动回退。
   public-url: ""
+
+  # auto：仅在 public-url 留空且能生成下载地址时启动内置 HTTP（默认）
+  # true：开启内置 HTTP；可用于代理时
+  # false：关闭内置 HTTP；此时若 public-url 留空，则不下发资源包
+  http-enabled: auto
 
   # 资源包提示文字；留空则不显示提示
   prompt: "NoteTone 音色资源包"

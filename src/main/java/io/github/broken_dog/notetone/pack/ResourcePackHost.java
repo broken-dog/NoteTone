@@ -38,17 +38,24 @@ public final class ResourcePackHost {
     }
 
     public void start() {
-        if (!settings.publicUrl().isEmpty()) {
-            packUrl = settings.publicUrl();
-            logger.info("使用外部资源包地址: " + packUrl);
+        String publicUrl = settings.publicUrl();
+        if (!settings.shouldStartHttp()) {
+            if (publicUrl.isEmpty()) {
+                logger.info("内置 HTTP 已关闭且没有可用的公开地址，跳过资源包下发");
+            } else {
+                packUrl = publicUrl;
+                logger.info("使用配置的公开地址下发资源包");
+            }
             return;
         }
 
-        String advertisedHost = resolveAdvertisedHost();
-        if (advertisedHost == null) {
+        String advertisedHost = publicUrl.isEmpty() ? resolveAdvertisedHost() : null;
+        if (publicUrl.isEmpty() && advertisedHost == null) {
             logger.warning("无法确定客户端可访问的资源包地址，请配置 resource-pack.public-url 或 resource-pack.advertised-host"
                     + "（或服务端 server-ip）；本次不启用资源包下发");
-            return;
+            if (settings.httpMode() == ResourcePackSettings.HttpMode.AUTO) {
+                return;
+            }
         }
 
         try {
@@ -62,8 +69,13 @@ public final class ResourcePackHost {
             return;
         }
 
-        packUrl = buildUrl(advertisedHost, server.getAddress().getPort(), settings.path());
-        logger.info("内置资源包 HTTP 服务已启动: " + packUrl);
+        int port = server.getAddress().getPort();
+        if (!publicUrl.isEmpty()) {
+            packUrl = publicUrl;
+        } else if (advertisedHost != null) {
+            packUrl = buildUrl(advertisedHost, port, settings.path());
+        }
+        logger.info("内置资源包 HTTP 服务已启动: " + server.getAddress() + settings.path());
     }
 
     public void stop() {

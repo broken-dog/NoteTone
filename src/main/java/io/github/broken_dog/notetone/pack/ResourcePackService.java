@@ -153,7 +153,8 @@ public final class ResourcePackService implements Listener {
     }
 
     private static boolean sameHosting(ResourcePackSettings a, ResourcePackSettings b) {
-        return Objects.equals(a.publicUrl(), b.publicUrl())
+        return a.httpMode() == b.httpMode()
+                && Objects.equals(a.publicUrl(), b.publicUrl())
                 && Objects.equals(a.bindAddress(), b.bindAddress())
                 && a.port() == b.port()
                 && Objects.equals(a.path(), b.path())

@@ -38,10 +38,10 @@ public final class NoteToneRuntime {
         this.logger = logger;
         this.packBuilder = new ResourcePackBuilder(dataFolder);
 
-        YamlConfiguration config = ConfigLoader.readConfigFile(configFile.toFile(), logger)
-                .orElseGet(YamlConfiguration::new);
-        ResourcePackSettings packSettings = ConfigLoader.loadResourcePack(config, logger);
-        this.instrumentConfigs = ConfigLoader.loadInstruments(config, logger);
+        Optional<YamlConfiguration> config = ConfigLoader.readConfigFile(configFile.toFile(), logger);
+        ResourcePackSettings packSettings = config.map(yaml -> ConfigLoader.loadResourcePack(yaml, logger))
+                .orElseGet(ConfigLoader::disabledResourcePack);
+        this.instrumentConfigs = config.map(yaml -> ConfigLoader.loadInstruments(yaml, logger)).orElseGet(List::of);
         InstrumentRegistry registry = InstrumentRegistry.load(instrumentsDirectory, instrumentConfigs, logger);
         registryStore.replace(registry);
         logRegistrySummary(registry);

@@ -1,5 +1,6 @@
 package io.github.broken_dog.notetone.config;
 
+import io.github.broken_dog.notetone.config.ResourcePackSettings.HttpMode;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -113,24 +114,34 @@ public final class ConfigLoader {
     public static ResourcePackSettings loadResourcePack(YamlConfiguration config, Logger logger) {
         Object raw = config.get("resource-pack");
         if (raw == null) {
-            return defaultResourcePack();
+            return defaultResourcePack(HttpMode.AUTO);
         }
         if (!(raw instanceof ConfigurationSection section)) {
-            logger.warning("配置项 resource-pack 必须是一个映射，已使用默认值");
-            return defaultResourcePack();
+            logger.warning("配置项 resource-pack 必须是一个映射，已停用内置 HTTP 和资源包下发");
+            return disabledResourcePack();
+        }
+        HttpMode mode = readHttpMode(section, logger);
+        Optional<String> publicUrl = readPublicUrl(section, logger);
+        if (publicUrl.isEmpty()) {
+            mode = HttpMode.DISABLED;
         }
         return new ResourcePackSettings(
                 readPackRequired(section, logger),
                 readPackPrompt(section, logger),
-                readPublicUrl(section, logger),
+                publicUrl.orElse(""),
                 readBindAddress(section, logger),
                 readPort(section, logger),
                 readPath(section, logger),
-                readAdvertisedHost(section, logger)
+                readAdvertisedHost(section, logger),
+                mode
         );
     }
 
-    private static ResourcePackSettings defaultResourcePack() {
+    public static ResourcePackSettings disabledResourcePack() {
+        return defaultResourcePack(HttpMode.DISABLED);
+    }
+
+    private static ResourcePackSettings defaultResourcePack(HttpMode mode) {
         return new ResourcePackSettings(
                 DEFAULT_PACK_REQUIRED,
                 DEFAULT_PACK_PROMPT,
@@ -138,7 +149,8 @@ public final class ConfigLoader {
                 DEFAULT_BIND_ADDRESS,
                 DEFAULT_PORT,
                 DEFAULT_PATH,
-                DEFAULT_ADVERTISED_HOST
+                DEFAULT_ADVERTISED_HOST,
+                mode
         );
     }
 
@@ -168,32 +180,47 @@ public final class ConfigLoader {
         return prompt.trim();
     }
 
-    private static String readPublicUrl(ConfigurationSection section, Logger logger) {
-        if (!section.contains("public-url")) {
-            return DEFAULT_PUBLIC_URL;
+    private static HttpMode readHttpMode(ConfigurationSection section, Logger logger) {
+        Object raw = section.get("http-enabled");
+        if (raw == null) {
+            return HttpMode.AUTO;
         }
-        if (!(section.get("public-url") instanceof String value)) {
-            logger.warning("resource-pack.public-url 必须是字符串，已忽略");
-            return DEFAULT_PUBLIC_URL;
+        return switch (raw.toString().trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "auto" -> HttpMode.AUTO;
+            case "true" -> HttpMode.ENABLED;
+            case "false" -> HttpMode.DISABLED;
+            default -> {
+                logger.warning("resource-pack.http-enabled 必须是 auto、true 或 false，已停用内置 HTTP");
+                yield HttpMode.DISABLED;
+            }
+        };
+    }
+
+    // 空字符串允许自动生成地址，Optional.empty() 表示配置错误，禁止回退到内置服务。
+    private static Optional<String> readPublicUrl(ConfigurationSection section, Logger logger) {
+        Object raw = section.get("public-url");
+        if (raw == null) {
+            return Optional.of(DEFAULT_PUBLIC_URL);
         }
-        String url = value.trim();
-        if (url.isEmpty()) {
-            return "";
+        if (raw instanceof String value) {
+            String url = value.trim();
+            if (url.isEmpty()) {
+                return Optional.of("");
+            }
+            try {
+                URI uri = new URI(url);
+                int port = uri.getPort();
+                if (uri.getHost() != null && !uri.getRawAuthority().endsWith(":")
+                        && (port == -1 || (port > 0 && port <= 65535))
+                        && ("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))) {
+                    return Optional.of(url);
+                }
+            } catch (URISyntaxException ignored) {
+                // 统一在下方报告，避免记录地址中的敏感参数。
+            }
         }
-        boolean valid = false;
-        try {
-            URI uri = new URI(url);
-            String scheme = uri.getScheme();
-            valid = uri.getHost() != null
-                    && ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme));
-        } catch (URISyntaxException ignored) {
-            // 视为无效地址
-        }
-        if (!valid) {
-            logger.warning("resource-pack.public-url 不是有效的 http/https 地址，已忽略（将使用内置 HTTP 服务）");
-            return DEFAULT_PUBLIC_URL;
-        }
-        return url;
+        logger.warning("resource-pack.public-url 必须是有效的 HTTP/HTTPS 地址，已停用内置 HTTP 和资源包下发");
+        return Optional.empty();
     }
 
     private static String readBindAddress(ConfigurationSection section, Logger logger) {

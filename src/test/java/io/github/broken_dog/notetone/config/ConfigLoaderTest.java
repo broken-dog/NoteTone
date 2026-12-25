@@ -166,7 +166,45 @@ class ConfigLoaderTest {
         assertEquals(8123, settings.port());
         assertEquals("/notetone/notetone-resourcepack.zip", settings.path());
         assertEquals("", settings.advertisedHost());
+        assertFalse(settings.shouldStartHttp());
         assertEquals(7, log.messages.size(), "无效配置项应各自产生一条警告: " + log.messages);
+    }
+
+    @Test
+    void httpModesControlHostingIndependentlyOfPublicUrl() throws Exception {
+        TestLog log = new TestLog();
+        YamlConfiguration config = yaml("resource-pack: {http-enabled: auto}");
+        assertTrue(ConfigLoader.loadResourcePack(config, log.logger).shouldStartHttp());
+        String url = "https://packs.example.com:8443/pack.zip?version=2";
+        config.set("resource-pack.public-url", url);
+        assertFalse(ConfigLoader.loadResourcePack(config, log.logger).shouldStartHttp());
+        config.set("resource-pack.http-enabled", true);
+        assertTrue(ConfigLoader.loadResourcePack(config, log.logger).shouldStartHttp());
+        config.set("resource-pack.http-enabled", false);
+        ResourcePackSettings external = ConfigLoader.loadResourcePack(config, log.logger);
+        assertFalse(external.shouldStartHttp());
+        assertEquals(url, external.publicUrl());
+        config.set("resource-pack.public-url", "");
+        assertFalse(ConfigLoader.loadResourcePack(config, log.logger).shouldStartHttp());
+        assertTrue(log.messages.isEmpty());
+
+        config.set("resource-pack.http-enabled", "invalid");
+        assertFalse(ConfigLoader.loadResourcePack(config, log.logger).shouldStartHttp());
+        assertTrue(log.messages.getFirst().contains("http-enabled"));
+    }
+
+    @Test
+    void invalidPublicUrlDisablesHostingAndDistribution() throws Exception {
+        YamlConfiguration config = yaml("resource-pack: {http-enabled: true}");
+        for (Object invalid : List.of(123, "relative.zip", "https://", "http://host:0/a",
+                "https://host:65536/a", "http://host:/a", "http://bad host/a")) {
+            TestLog log = new TestLog();
+            config.set("resource-pack.public-url", invalid);
+            ResourcePackSettings settings = ConfigLoader.loadResourcePack(config, log.logger);
+            assertFalse(settings.shouldStartHttp());
+            assertEquals("", settings.publicUrl());
+            assertTrue(log.messages.getFirst().contains("public-url"));
+        }
     }
 
     private static YamlConfiguration yaml(String content) throws Exception {
