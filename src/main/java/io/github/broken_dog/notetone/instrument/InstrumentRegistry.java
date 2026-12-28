@@ -3,8 +3,6 @@ package io.github.broken_dog.notetone.instrument;
 import io.github.broken_dog.notetone.config.InstrumentConfig;
 import org.bukkit.Material;
 
-import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -18,9 +16,6 @@ import java.util.logging.Logger;
 
 /** 音色注册和音频加载 */
 public final class InstrumentRegistry {
-
-    /** OGG Magic */
-    private static final byte[] OGG_SIGNATURE = {'O', 'g', 'g', 'S'};
 
     private final Map<String, Instrument> byName;
     private final Map<Material, Instrument> byBlock;
@@ -100,43 +95,47 @@ public final class InstrumentRegistry {
         }
 
         List<Integer> missing = new ArrayList<>();
-        List<Integer> corrupt = new ArrayList<>();
+        List<Integer> invalid = new ArrayList<>();
+        List<Integer> unreadable = new ArrayList<>();
+        List<Integer> multichannel = new ArrayList<>();
+        List<Integer> stereo = new ArrayList<>();
         for (int note = Instrument.LOWEST_NOTE; note <= Instrument.HIGHEST_NOTE; note++) {
             Path file = directory.resolve(Instrument.fileName(note));
             if (!Files.isRegularFile(file)) {
-                missing.add(note);
+                if (Files.notExists(file)) {
+                    missing.add(note);
+                } else {
+                    unreadable.add(note);
+                }
                 continue;
             }
-            if (!hasOggSignature(file)) {
-                corrupt.add(note);
-                continue;
+            switch (OggVorbisInspector.inspect(file)) {
+                case MONO -> available[note] = true;
+                case STEREO -> {
+                    available[note] = true;
+                    stereo.add(note);
+                }
+                case UNSUPPORTED_CHANNELS -> multichannel.add(note);
+                case INVALID_HEADER -> invalid.add(note);
+                case UNREADABLE -> unreadable.add(note);
             }
-            available[note] = true;
         }
 
-        if (!missing.isEmpty()) {
-            logger.warning("音色 \"" + name + "\" 缺少音频文件（" + formatNotes(missing) + "），这些音高将回退到原版");
-        }
-        if (!corrupt.isEmpty()) {
-            logger.warning("音色 \"" + name + "\" 的音频文件无法识别为 OGG（" + formatNotes(corrupt) + "），这些音高将回退到原版");
+        String prefix = "音色 \"" + name + "\" ";
+        warnFallback(logger, prefix, "缺少音频文件", missing);
+        warnFallback(logger, prefix, "无法读取音频文件", unreadable);
+        warnFallback(logger, prefix, "的 Ogg Vorbis 文件头无效或编码不受支持", invalid);
+        warnFallback(logger, prefix, "的音频超过两个声道", multichannel);
+        if (!stereo.isEmpty()) {
+            logger.warning(prefix + "包含双声道音频（" + formatNotes(stereo)
+                    + "），可能缺少方向感和距离衰减，建议转换为单声道");
         }
         return new Instrument(name, config.volume(), directory, available);
     }
 
-    private static boolean hasOggSignature(Path file) {
-        try (InputStream in = Files.newInputStream(file)) {
-            byte[] header = in.readNBytes(OGG_SIGNATURE.length);
-            if (header.length != OGG_SIGNATURE.length) {
-                return false;
-            }
-            for (int i = 0; i < OGG_SIGNATURE.length; i++) {
-                if (header[i] != OGG_SIGNATURE[i]) {
-                    return false;
-                }
-            }
-            return true;
-        } catch (IOException e) {
-            return false;
+    private static void warnFallback(Logger logger, String prefix, String reason, List<Integer> notes) {
+        if (!notes.isEmpty()) {
+            logger.warning(prefix + reason + "（" + formatNotes(notes) + "），这些音高将回退到原版");
         }
     }
 

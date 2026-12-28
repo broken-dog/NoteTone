@@ -23,7 +23,7 @@ class InstrumentRegistryTest {
     void warnsOncePerInstrumentFromLoadAndRecordsAvailability() throws Exception {
         Path pianoDir = tempDir.resolve("instruments").resolve("piano");
         Files.createDirectories(pianoDir);
-        Files.write(pianoDir.resolve("00.ogg"), new byte[]{'O', 'g', 'g', 'S'});
+        Files.write(pianoDir.resolve("00.ogg"), OggVorbisInspectorTest.page(1));
         Files.write(pianoDir.resolve("01.ogg"), "not an ogg".getBytes());
 
         TestLog log = new TestLog();
@@ -38,9 +38,29 @@ class InstrumentRegistryTest {
         assertEquals(1, piano.availableNoteCount());
         assertEquals(2, log.messages.size());
         assertTrue(log.messages.stream()
-                .anyMatch(m -> m.contains("无法识别为 OGG") && m.contains("01")));
+                .anyMatch(m -> m.contains("Ogg Vorbis 文件头无效") && m.contains("01")));
         assertTrue(log.messages.stream()
                 .anyMatch(m -> m.contains("缺少音频文件") && m.contains("02") && m.contains("24")));
+    }
+
+    @Test
+    void groupsStereoWarningsAndExcludesUnsupportedSamples() throws Exception {
+        Path piano = Files.createDirectories(tempDir.resolve("piano"));
+        Files.write(piano.resolve("00.ogg"), OggVorbisInspectorTest.page(2));
+        Files.write(piano.resolve("01.ogg"), OggVorbisInspectorTest.page(2));
+        Files.write(piano.resolve("02.ogg"), OggVorbisInspectorTest.page(6));
+        Files.writeString(piano.resolve("03.ogg"), "OggS");
+        TestLog log = new TestLog();
+
+        Instrument instrument = InstrumentRegistry.load(tempDir,
+                List.of(new InstrumentConfig("piano", List.of(), 1.0F)), log.logger).get("piano");
+
+        assertTrue(instrument.isNoteAvailable(0));
+        assertTrue(instrument.isNoteAvailable(1));
+        assertEquals(2, instrument.availableNoteCount());
+        assertEquals(1L, log.messages.stream().filter(m -> m.contains("双声道")).count());
+        assertTrue(log.messages.stream().anyMatch(m -> m.contains("双声道") && m.contains("00, 01")));
+        assertTrue(log.messages.stream().anyMatch(m -> m.contains("超过两个声道") && m.contains("02")));
     }
 
     @Test
