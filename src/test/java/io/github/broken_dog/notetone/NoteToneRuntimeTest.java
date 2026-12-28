@@ -16,6 +16,42 @@ class NoteToneRuntimeTest {
     Path tempDir;
 
     @Test
+    void startupCreatesInstrumentsDirectoryAndPreservesExistingFiles() throws Exception {
+        Files.writeString(tempDir.resolve("config.yml"), "instruments: {}");
+        Path directory = tempDir.resolve("instruments");
+        NoteToneRuntime first = new NoteToneRuntime(tempDir, "", new TestLog().logger);
+        try {
+            assertTrue(Files.isDirectory(directory));
+            Files.writeString(directory.resolve("keep.txt"), "keep");
+        } finally {
+            first.shutdown();
+        }
+        NoteToneRuntime second = new NoteToneRuntime(tempDir, "", new TestLog().logger);
+        try {
+            assertEquals("keep", Files.readString(directory.resolve("keep.txt")));
+        } finally {
+            second.shutdown();
+        }
+    }
+
+    @Test
+    void conflictingFileIsPreservedAndReloadRecoversAfterRemoval() throws Exception {
+        Files.writeString(tempDir.resolve("config.yml"), "instruments: {}");
+        Path directory = tempDir.resolve("instruments");
+        Files.writeString(directory, "keep");
+        NoteToneRuntime runtime = new NoteToneRuntime(tempDir, "", new TestLog().logger);
+        try {
+            assertFalse(runtime.rebuildPack().success());
+            assertEquals("keep", Files.readString(directory));
+            Files.delete(directory);
+            assertTrue(runtime.reload().success());
+            assertTrue(Files.isDirectory(directory));
+        } finally {
+            runtime.shutdown();
+        }
+    }
+
+    @Test
     void reloadFailureKeepsCurrentStateAndSuccessSwapsRegistry() throws Exception {
         Path configFile = tempDir.resolve("config.yml");
         Files.writeString(configFile, """

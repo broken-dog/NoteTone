@@ -9,7 +9,10 @@ import io.github.broken_dog.notetone.pack.ResourcePackBuilder;
 import io.github.broken_dog.notetone.pack.ResourcePackService;
 import org.bukkit.configuration.file.YamlConfiguration;
 
+import java.io.File;
 import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
@@ -41,12 +44,17 @@ public final class NoteToneRuntime {
         ResourcePackSettings packSettings = config.map(yaml -> ConfigLoader.loadResourcePack(yaml, logger))
                 .orElseGet(ConfigLoader::disabledResourcePack);
         this.instrumentConfigs = config.map(yaml -> ConfigLoader.loadInstruments(yaml, logger)).orElseGet(List::of);
-        this.registry = InstrumentRegistry.load(instrumentsDirectory, instrumentConfigs, logger);
+        boolean ready = prepareInstrumentsDirectory();
+        this.registry = ready ? InstrumentRegistry.load(instrumentsDirectory, instrumentConfigs, logger)
+                : InstrumentRegistry.empty();
         logRegistrySummary(registry);
 
         this.packService = new ResourcePackService(packSettings, packBuilder.zipFile(), serverIp, logger);
         packService.start();
 
+        if (!ready) {
+            return;
+        }
         this.currentArtifact = tryBuildPack(registry, "生成资源包失败");
         if (currentArtifact != null) {
             packService.publish(currentArtifact);
@@ -84,6 +92,9 @@ public final class NoteToneRuntime {
         YamlConfiguration config = loaded.get();
         ResourcePackSettings newSettings = ConfigLoader.loadResourcePack(config, logger);
         List<InstrumentConfig> newInstrumentConfigs = ConfigLoader.loadInstruments(config, logger);
+        if (!prepareInstrumentsDirectory()) {
+            return new OperationResult(false, "音色目录不可用，已保留当前状态");
+        }
         InstrumentRegistry newRegistry = InstrumentRegistry.load(instrumentsDirectory, newInstrumentConfigs, logger);
 
         PackArtifact newArtifact;
@@ -110,6 +121,9 @@ public final class NoteToneRuntime {
      * 按当前配置重新扫描音频目录并重建资源包，不重新读取 config.yml。
      */
     public OperationResult rebuildPack() {
+        if (!prepareInstrumentsDirectory()) {
+            return new OperationResult(false, "音色目录不可用，已保留当前状态");
+        }
         InstrumentRegistry newRegistry = InstrumentRegistry.load(instrumentsDirectory, instrumentConfigs, logger);
         PackArtifact newArtifact;
         try {
@@ -126,6 +140,26 @@ public final class NoteToneRuntime {
 
         return new OperationResult(true, "资源包已生成（" + newArtifact.soundCount() + " 个声音事件，SHA-1 "
                 + newArtifact.sha1() + "）");
+    }
+
+    private boolean prepareInstrumentsDirectory() {
+        try {
+            if (!Files.isDirectory(instrumentsDirectory)) {
+                Files.createDirectories(instrumentsDirectory);
+                logger.info("已创建音色目录 " + instrumentsDirectory + "，请按 config.yml 中的示例添加音色");
+            }
+            // 按已知文件名读取采样，Unix 下只需能进入目录，不要求列出目录或写入。
+            if (File.separatorChar == '/' && !Files.isExecutable(instrumentsDirectory)) {
+                logger.warning("无法进入音色目录 " + instrumentsDirectory + "，请检查服务端运行用户的目录执行权限");
+                return false;
+            }
+            return true;
+        } catch (FileAlreadyExistsException e) {
+            logger.warning("音色目录路径已被其他文件占用，请检查 " + instrumentsDirectory);
+        } catch (IOException | SecurityException e) {
+            logger.warning("无法创建或访问音色目录 " + instrumentsDirectory + "，请检查父目录权限和文件系统：" + e);
+        }
+        return false;
     }
 
     private PackArtifact tryBuildPack(InstrumentRegistry registry, String failureMessage) {

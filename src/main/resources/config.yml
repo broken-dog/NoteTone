@@ -12,7 +12,7 @@ resource-pack:
 
   # auto：仅在 public-url 留空且能生成下载地址时启动内置 HTTP（默认）
   # true：开启内置 HTTP；可用于代理时
-  # false：关闭内置 HTTP；此时若 public-url 留空，则不下发资源包
+  # false：关闭内置 HTTP；此时 public-url 应填写独立托管地址，若留空，则不下发资源包
   http-enabled: auto
 
   # 资源包提示文字；留空则不显示提示
@@ -21,6 +21,7 @@ resource-pack:
   # 内置 HTTP 服务的参数
   bind-address: 0.0.0.0
   port: 8123
+  # 内置 HTTP 的请求路径，与磁盘路径无关。反向代理需将公开 URL 转发到此路径。
   path: /notetone/notetone-resourcepack.zip
 
   # 写入下发 URL 的主机名或 IP；留空时使用服务端配置的 server-ip
@@ -28,7 +29,8 @@ resource-pack:
 
 # instruments：音色映射
 #   键名 = 音色名（仅小写字母、数字、下划线和连字符），对应目录 instruments/<音色名>/
-#   每种音色需要 25 个音频文件：00.ogg ~ 24.ogg（音高 0~24）
+#   使用 Ogg Vorbis 单声道采样，建议 44100 或 48000 Hz。双声道可能失去方向感和距离衰减。
+#   00.ogg ~ 24.ogg 分别对应音高 0~24。缺少采样文件的音高会回退到原版。
 #   blocks：音符盒下方放置这些原版方块时，使用该音色
 #   volume：可选，未配置时使用内置默认值 1.0，取值范围 (0, 1]
 #
