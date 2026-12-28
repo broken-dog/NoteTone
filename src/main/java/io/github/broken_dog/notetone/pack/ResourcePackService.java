@@ -46,7 +46,9 @@ public final class ResourcePackService implements Listener {
     }
 
     public void start() {
-        host = new ResourcePackHost(settings, serverIp, zipFile, logger);
+        if (host == null) {
+            host = new ResourcePackHost(settings, serverIp, zipFile, logger);
+        }
         host.start();
     }
 
@@ -61,20 +63,23 @@ public final class ResourcePackService implements Listener {
         return host == null ? null : host.packUrl();
     }
 
-    /**
-     * 配置重载时应用新的资源包设置；只有托管相关设置变化时才重启内置 HTTP 服务。
-     */
+    public boolean isHttpRunning() {
+        return host != null && host.isHttpRunning();
+    }
+
+    /** 应用新配置；托管设置未变时尝试恢复应启动但未运行的服务。 */
     public void reconfigure(ResourcePackSettings newSettings) {
         Objects.requireNonNull(newSettings, "newSettings");
         boolean hostingChanged = !sameHosting(settings, newSettings);
         settings = newSettings;
-        if (!hostingChanged) {
-            return;
+        if (hostingChanged) {
+            stop();
         }
-        stop();
-        start();
-        // 地址变化后，即使资源包内容不变也需要重新下发
-        lastPushedSha1 = null;
+        if (host == null || (host.shouldStartHttp() && !host.isHttpRunning())) {
+            start();
+            // 托管设置变化或服务恢复后，允许重新下发相同内容的资源包
+            lastPushedSha1 = null;
+        }
     }
 
     /**

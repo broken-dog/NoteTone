@@ -37,7 +37,19 @@ public final class ResourcePackHost {
         return packUrl;
     }
 
+    public boolean isHttpRunning() {
+        return server != null;
+    }
+
+    boolean shouldStartHttp() {
+        return settings.shouldStartHttp()
+                && (settings.httpMode() == ResourcePackSettings.HttpMode.ENABLED || resolveAdvertisedHost() != null);
+    }
+
     public void start() {
+        if (isHttpRunning()) {
+            return;
+        }
         String publicUrl = settings.publicUrl();
         if (!settings.shouldStartHttp()) {
             if (publicUrl.isEmpty()) {
@@ -53,7 +65,7 @@ public final class ResourcePackHost {
         if (publicUrl.isEmpty() && advertisedHost == null) {
             logger.warning("无法确定客户端可访问的资源包地址，请配置 resource-pack.public-url 或 resource-pack.advertised-host"
                     + "（或服务端 server-ip）；本次不启用资源包下发");
-            if (settings.httpMode() == ResourcePackSettings.HttpMode.AUTO) {
+            if (!shouldStartHttp()) {
                 return;
             }
         }

@@ -16,6 +16,7 @@ import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -57,6 +58,39 @@ class ResourcePackServiceTest {
     }
 
     @Test
+    void reconfigureRetriesFailedBindWithUnchangedSettings() throws Exception {
+        Path zip = tempDir.resolve("pack.zip");
+        byte[] bytes = {'P', 'K'};
+        Files.write(zip, bytes);
+        try (ServerSocket blocker = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+             HttpClient client = HttpClient.newHttpClient()) {
+            int port = blocker.getLocalPort();
+            ResourcePackSettings settings = new ResourcePackSettings(false, "", "",
+                    "127.0.0.1", port, "/pack.zip", "127.0.0.1");
+            ResourcePackService service = new ResourcePackService(settings, zip, "", new TestLog().logger);
+            try {
+                service.start();
+                assertFalse(service.isHttpRunning());
+                assertNull(service.packUrl());
+                service.reconfigure(settings);
+                assertFalse(service.isHttpRunning());
+
+                blocker.close();
+                service.reconfigure(settings);
+                assertTrue(service.isHttpRunning());
+                assertEquals("http://127.0.0.1:" + port + "/pack.zip", service.packUrl());
+                HttpRequest request = HttpRequest.newBuilder(URI.create(service.packUrl())).GET().build();
+                HttpResponse<byte[]> response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+                assertEquals(200, response.statusCode());
+                assertArrayEquals(bytes, response.body());
+            } finally {
+                service.stop();
+            }
+            assertFalse(service.isHttpRunning());
+        }
+    }
+
+    @Test
     void reconfigureAppliesPublicUrl() throws Exception {
         Path zip = tempDir.resolve("pack.zip");
         Files.write(zip, new byte[]{'P', 'K'});
@@ -93,6 +127,9 @@ class ResourcePackServiceTest {
         ResourcePackService service = new ResourcePackService(external, zip, "", new TestLog().logger);
         try (HttpClient client = HttpClient.newHttpClient()) {
             service.start();
+            assertEquals(url, service.packUrl());
+            service.reconfigure(external);
+            assertFalse(service.isHttpRunning());
             assertEquals(url, service.packUrl());
             service.reconfigure(new ResourcePackSettings(false, "", url,
                     "127.0.0.1", port, "/local.zip", "", ResourcePackSettings.HttpMode.ENABLED));
