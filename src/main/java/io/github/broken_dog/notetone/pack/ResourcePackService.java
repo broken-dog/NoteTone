@@ -88,6 +88,7 @@ public final class ResourcePackService implements Listener {
     public void publish(PackArtifact artifact) {
         this.currentArtifact = artifact;
         if (artifact == null || artifact.soundCount() == 0) {
+            lastPushedSha1 = null;
             logger.info("当前没有可下发的自定义音色，跳过资源包下发");
             return;
         }
