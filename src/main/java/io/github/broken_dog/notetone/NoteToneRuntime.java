@@ -4,7 +4,6 @@ import io.github.broken_dog.notetone.config.ConfigLoader;
 import io.github.broken_dog.notetone.config.InstrumentConfig;
 import io.github.broken_dog.notetone.config.ResourcePackSettings;
 import io.github.broken_dog.notetone.instrument.InstrumentRegistry;
-import io.github.broken_dog.notetone.instrument.InstrumentRegistryStore;
 import io.github.broken_dog.notetone.pack.PackArtifact;
 import io.github.broken_dog.notetone.pack.ResourcePackBuilder;
 import io.github.broken_dog.notetone.pack.ResourcePackService;
@@ -25,10 +24,10 @@ public final class NoteToneRuntime {
     private final Path configFile;
     private final Path instrumentsDirectory;
     private final Logger logger;
-    private final InstrumentRegistryStore registryStore = new InstrumentRegistryStore();
     private final ResourcePackBuilder packBuilder;
     private final ResourcePackService packService;
 
+    private volatile InstrumentRegistry registry;
     private volatile List<InstrumentConfig> instrumentConfigs = List.of();
     private volatile PackArtifact currentArtifact;
 
@@ -42,8 +41,7 @@ public final class NoteToneRuntime {
         ResourcePackSettings packSettings = config.map(yaml -> ConfigLoader.loadResourcePack(yaml, logger))
                 .orElseGet(ConfigLoader::disabledResourcePack);
         this.instrumentConfigs = config.map(yaml -> ConfigLoader.loadInstruments(yaml, logger)).orElseGet(List::of);
-        InstrumentRegistry registry = InstrumentRegistry.load(instrumentsDirectory, instrumentConfigs, logger);
-        registryStore.replace(registry);
+        this.registry = InstrumentRegistry.load(instrumentsDirectory, instrumentConfigs, logger);
         logRegistrySummary(registry);
 
         this.packService = new ResourcePackService(packSettings, packBuilder.zipFile(), serverIp, logger);
@@ -56,7 +54,7 @@ public final class NoteToneRuntime {
     }
 
     public InstrumentRegistry registry() {
-        return registryStore.get();
+        return registry;
     }
 
     public ResourcePackService packService() {
@@ -97,7 +95,7 @@ public final class NoteToneRuntime {
         }
         logArtifact(newArtifact);
 
-        registryStore.replace(newRegistry);
+        registry = newRegistry;
         instrumentConfigs = newInstrumentConfigs;
         currentArtifact = newArtifact;
         packService.reconfigure(newSettings);
@@ -122,7 +120,7 @@ public final class NoteToneRuntime {
         }
         logArtifact(newArtifact);
 
-        registryStore.replace(newRegistry);
+        registry = newRegistry;
         currentArtifact = newArtifact;
         packService.publish(newArtifact);
 
