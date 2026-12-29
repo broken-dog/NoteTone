@@ -4,6 +4,7 @@ import io.github.broken_dog.notetone.NoteToneRuntime;
 import io.github.broken_dog.notetone.instrument.Instrument;
 import io.github.broken_dog.notetone.instrument.InstrumentRegistry;
 import io.github.broken_dog.notetone.pack.PackArtifact;
+import io.github.broken_dog.notetone.pack.ResourcePackService.HttpStatus;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Material;
@@ -166,13 +167,20 @@ public final class NotetoneCommand implements CommandExecutor, TabCompleter {
                     + "，" + artifact.soundCount() + " 个声音事件", NamedTextColor.GRAY));
             sender.sendMessage(Component.text("SHA-1: " + artifact.sha1(), NamedTextColor.GRAY));
         }
-        sender.sendMessage(Component.text("内置 HTTP: "
-                + (runtime.packService().isHttpRunning() ? "运行中" : "未运行"), NamedTextColor.GRAY));
+        HttpStatus http = runtime.packService().httpStatus();
+        Component httpMessage = switch (http) {
+            case DISABLED -> Component.text("内置 HTTP: 未启用", NamedTextColor.GRAY);
+            case RUNNING -> Component.text("内置 HTTP: 运行中", NamedTextColor.GREEN);
+            case START_FAILED -> Component.text("内置 HTTP: 启动失败", NamedTextColor.RED);
+        };
+        sender.sendMessage(httpMessage);
         sender.sendMessage(Component.text("下载地址: " + (url == null ? "不可用" : url), NamedTextColor.GRAY));
         if (artifact == null) {
             sender.sendMessage(Component.text("暂不下发资源包（尚未生成）", NamedTextColor.GRAY));
         } else if (artifact.soundCount() == 0) {
             sender.sendMessage(Component.text("暂不下发资源包（没有可用采样）", NamedTextColor.GRAY));
+        } else if (http == HttpStatus.START_FAILED) {
+            sender.sendMessage(Component.text("暂不下发资源包（内置 HTTP 启动失败）", NamedTextColor.RED));
         } else if (url == null) {
             sender.sendMessage(Component.text("暂不下发资源包（没有可用下载地址）", NamedTextColor.GRAY));
         }

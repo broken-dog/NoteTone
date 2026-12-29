@@ -1,7 +1,6 @@
 package io.github.broken_dog.notetone.pack;
 
 import io.github.broken_dog.notetone.TestLog;
-import io.github.broken_dog.notetone.config.ResourcePackSettings;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -14,8 +13,7 @@ import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ResourcePackHostTest {
@@ -29,16 +27,16 @@ class ResourcePackHostTest {
         byte[] payload = "PK-fake-zip-content".getBytes();
         Files.write(zip, payload);
         TestLog log = new TestLog();
-        ResourcePackSettings settings = new ResourcePackSettings(false, "", "",
-                "127.0.0.1", 0, "/notetone/notetone-resourcepack.zip", "127.0.0.1");
-        ResourcePackHost host = new ResourcePackHost(settings, "", zip, log.logger);
-        try {
+        String path = "/notetone/notetone-resourcepack.zip";
+        ResourcePackHost host = new ResourcePackHost("127.0.0.1", 0, path, zip, log.logger);
+        try (HttpClient client = HttpClient.newHttpClient()) {
             host.start();
-            String url = host.packUrl();
-            assertNotNull(url);
-            assertTrue(url.startsWith("http://127.0.0.1:"), url);
-
-            HttpClient client = HttpClient.newHttpClient();
+            assertTrue(host.isRunning());
+            int port = host.boundPort();
+            assertTrue(port > 0);
+            host.start();
+            assertEquals(port, host.boundPort());
+            String url = "http://127.0.0.1:" + port + path;
             HttpResponse<byte[]> response = client.send(
                     HttpRequest.newBuilder(URI.create(url)).GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray());
@@ -51,6 +49,8 @@ class ResourcePackHostTest {
                             .method("HEAD", HttpRequest.BodyPublishers.noBody()).build(),
                     HttpResponse.BodyHandlers.ofByteArray());
             assertEquals(200, head.statusCode());
+            assertEquals(Integer.toString(payload.length), head.headers().firstValue("Content-Length").orElse(""));
+            assertEquals(0, head.body().length);
 
             HttpResponse<Void> missing = client.send(
                     HttpRequest.newBuilder(URI.create(url + "-nope")).GET().build(),
@@ -64,37 +64,8 @@ class ResourcePackHostTest {
         } finally {
             host.stop();
         }
-        assertNull(host.packUrl());
-    }
-
-    @Test
-    void usesConfiguredPublicUrlWithoutStartingServer() {
-        TestLog log = new TestLog();
-        ResourcePackSettings settings = new ResourcePackSettings(false, "",
-                "https://packs.example.com/notetone.zip",
-                "0.0.0.0", 8123, "/notetone/notetone-resourcepack.zip", "");
-        ResourcePackHost host = new ResourcePackHost(settings, "", tempDir.resolve("missing.zip"), log.logger);
-
-        host.start();
-
-        assertEquals("https://packs.example.com/notetone.zip", host.packUrl());
         host.stop();
-        assertNull(host.packUrl());
-    }
-
-    @Test
-    void warnsAndDisablesDistributionWhenHostCannotBeResolved() {
-        TestLog log = new TestLog();
-        ResourcePackSettings settings = new ResourcePackSettings(false, "", "",
-                "0.0.0.0", 0, "/notetone/notetone-resourcepack.zip", "");
-        ResourcePackHost host = new ResourcePackHost(settings, "", tempDir.resolve("missing.zip"), log.logger);
-        try {
-            host.start();
-
-            assertNull(host.packUrl());
-            assertTrue(log.messages.stream().anyMatch(m -> m.contains("无法确定客户端可访问的资源包地址")));
-        } finally {
-            host.stop();
-        }
+        assertFalse(host.isRunning());
+        assertEquals(0, host.boundPort());
     }
 }

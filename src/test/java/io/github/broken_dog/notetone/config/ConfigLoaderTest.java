@@ -1,6 +1,7 @@
 package io.github.broken_dog.notetone.config;
 
 import io.github.broken_dog.notetone.TestLog;
+import io.github.broken_dog.notetone.config.ResourcePackSettings.HttpMode;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -166,30 +167,27 @@ class ConfigLoaderTest {
         assertEquals(8123, settings.port());
         assertEquals("/notetone/notetone-resourcepack.zip", settings.path());
         assertEquals("", settings.advertisedHost());
-        assertFalse(settings.shouldStartHttp());
+        assertEquals(HttpMode.DISABLED, settings.httpMode());
         assertEquals(7, log.messages.size(), "无效配置项应各自产生一条警告: " + log.messages);
     }
 
     @Test
-    void httpModesControlHostingIndependentlyOfPublicUrl() throws Exception {
+    void parsesHttpModesAndDisablesHttpOnInvalidMode() throws Exception {
         TestLog log = new TestLog();
         YamlConfiguration config = yaml("resource-pack: {http-enabled: auto}");
-        assertTrue(ConfigLoader.loadResourcePack(config, log.logger).shouldStartHttp());
+        assertEquals(HttpMode.AUTO, ConfigLoader.loadResourcePack(config, log.logger).httpMode());
         String url = "https://packs.example.com:8443/pack.zip?version=2";
         config.set("resource-pack.public-url", url);
-        assertFalse(ConfigLoader.loadResourcePack(config, log.logger).shouldStartHttp());
         config.set("resource-pack.http-enabled", true);
-        assertTrue(ConfigLoader.loadResourcePack(config, log.logger).shouldStartHttp());
+        assertEquals(HttpMode.ENABLED, ConfigLoader.loadResourcePack(config, log.logger).httpMode());
         config.set("resource-pack.http-enabled", false);
         ResourcePackSettings external = ConfigLoader.loadResourcePack(config, log.logger);
-        assertFalse(external.shouldStartHttp());
+        assertEquals(HttpMode.DISABLED, external.httpMode());
         assertEquals(url, external.publicUrl());
-        config.set("resource-pack.public-url", "");
-        assertFalse(ConfigLoader.loadResourcePack(config, log.logger).shouldStartHttp());
         assertTrue(log.messages.isEmpty());
 
         config.set("resource-pack.http-enabled", "invalid");
-        assertFalse(ConfigLoader.loadResourcePack(config, log.logger).shouldStartHttp());
+        assertEquals(HttpMode.DISABLED, ConfigLoader.loadResourcePack(config, log.logger).httpMode());
         assertTrue(log.messages.getFirst().contains("http-enabled"));
     }
 
@@ -201,7 +199,7 @@ class ConfigLoaderTest {
             TestLog log = new TestLog();
             config.set("resource-pack.public-url", invalid);
             ResourcePackSettings settings = ConfigLoader.loadResourcePack(config, log.logger);
-            assertFalse(settings.shouldStartHttp());
+            assertEquals(HttpMode.DISABLED, settings.httpMode());
             assertEquals("", settings.publicUrl());
             assertTrue(log.messages.getFirst().contains("public-url"));
         }
