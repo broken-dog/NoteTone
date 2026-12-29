@@ -7,6 +7,8 @@ import io.github.broken_dog.notetone.config.ResourcePackSettings;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.logging.Logger;
@@ -135,17 +137,20 @@ public final class ResourcePackHost {
                 exchange.sendResponseHeaders(404, -1);
                 return;
             }
-            long size = Files.size(zipFile);
-            exchange.getResponseHeaders().set("Content-Type", "application/zip");
-            exchange.getResponseHeaders().set("Cache-Control", "no-store");
-            if ("HEAD".equals(method)) {
-                exchange.getResponseHeaders().set("Content-Length", Long.toString(size));
-                exchange.sendResponseHeaders(200, -1);
-                return;
-            }
-            exchange.sendResponseHeaders(200, size);
-            try (OutputStream out = exchange.getResponseBody()) {
-                Files.copy(zipFile, out);
+            // 重建可能替换路径指向的 ZIP，长度和内容必须来自同一个打开的文件。
+            try (FileChannel file = FileChannel.open(zipFile)) {
+                long size = file.size();
+                exchange.getResponseHeaders().set("Content-Type", "application/zip");
+                exchange.getResponseHeaders().set("Cache-Control", "no-store");
+                if ("HEAD".equals(method)) {
+                    exchange.getResponseHeaders().set("Content-Length", Long.toString(size));
+                    exchange.sendResponseHeaders(200, -1);
+                    return;
+                }
+                exchange.sendResponseHeaders(200, size);
+                try (OutputStream out = exchange.getResponseBody()) {
+                    Channels.newInputStream(file).transferTo(out);
+                }
             }
         } finally {
             exchange.close();

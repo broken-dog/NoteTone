@@ -6,6 +6,7 @@ import io.github.broken_dog.notetone.config.ResourcePackSettings;
 import io.github.broken_dog.notetone.instrument.InstrumentRegistry;
 import io.github.broken_dog.notetone.pack.PackArtifact;
 import io.github.broken_dog.notetone.pack.ResourcePackBuilder;
+import io.github.broken_dog.notetone.pack.ResourcePackBuilder.PreparedPack;
 import io.github.broken_dog.notetone.pack.ResourcePackService;
 import org.bukkit.configuration.file.YamlConfiguration;
 
@@ -16,6 +17,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -29,12 +35,18 @@ public final class NoteToneRuntime {
     private final Logger logger;
     private final ResourcePackBuilder packBuilder;
     private final ResourcePackService packService;
+    private final Executor worker;
+    private final Executor mainThread;
 
+    private volatile boolean closed;
+    private volatile CompletableFuture<OperationResult> pending;
     private volatile InstrumentRegistry registry;
     private volatile List<InstrumentConfig> instrumentConfigs = List.of();
     private volatile PackArtifact currentArtifact;
 
-    public NoteToneRuntime(Path dataFolder, String serverIp, Logger logger) {
+    public NoteToneRuntime(Path dataFolder, String serverIp, Logger logger, Executor worker, Executor mainThread) {
+        this.worker = worker;
+        this.mainThread = mainThread;
         this.configFile = dataFolder.resolve("config.yml");
         this.instrumentsDirectory = dataFolder.resolve("instruments");
         this.logger = logger;
@@ -78,68 +90,136 @@ public final class NoteToneRuntime {
     }
 
     public void shutdown() {
+        closed = true;
+        // 主线程回调可能已入队且会被 Paper 取消。无论工作线程何时结束，都要释放临时文件。
+        CompletableFuture<OperationResult> active = pending;
+        if (active != null) {
+            active.cancel(false);
+        }
         packService.stop();
     }
 
-    /**
-     * 重新读取 config.yml、音色目录和资源包设置；资源包重建成功后才替换当前状态。
-     */
-    public OperationResult reload() {
-        Optional<YamlConfiguration> loaded = ConfigLoader.readConfigFile(configFile.toFile(), logger);
-        if (loaded.isEmpty()) {
-            return new OperationResult(false, "读取 config.yml 失败，已保留当前配置");
-        }
-        YamlConfiguration config = loaded.get();
-        ResourcePackSettings newSettings = ConfigLoader.loadResourcePack(config, logger);
-        List<InstrumentConfig> newInstrumentConfigs = ConfigLoader.loadInstruments(config, logger);
-        if (!prepareInstrumentsDirectory()) {
-            return new OperationResult(false, "音色目录不可用，已保留当前状态");
-        }
-        InstrumentRegistry newRegistry = InstrumentRegistry.load(instrumentsDirectory, newInstrumentConfigs, logger);
-
-        PackArtifact newArtifact;
-        try {
-            newArtifact = packBuilder.build(newRegistry.instruments());
-        } catch (IOException e) {
-            logger.log(Level.SEVERE, "重新生成资源包失败", e);
-            return new OperationResult(false, "重新生成资源包失败，已保留当前状态");
-        }
-        logArtifact(newArtifact);
-
-        registry = newRegistry;
-        instrumentConfigs = newInstrumentConfigs;
-        currentArtifact = newArtifact;
-        packService.reconfigure(newSettings);
-        packService.publish(newArtifact);
-        logRegistrySummary(newRegistry);
-
-        return new OperationResult(true, "配置和音色已重新加载，资源包已重新生成（" + newArtifact.soundCount()
-                + " 个声音事件，SHA-1 " + newArtifact.sha1() + "）");
+    /** 主线程调用。重读配置和音色，成功提交后才应用配置。 */
+    public CompletableFuture<OperationResult> reload() {
+        return startBuild(true);
     }
 
-    /**
-     * 按当前配置重新扫描音频目录并重建资源包，不重新读取 config.yml。
-     */
-    public OperationResult rebuildPack() {
+    /** 主线程调用。按当前配置重新扫描音色，不读取 config.yml。 */
+    public CompletableFuture<OperationResult> rebuildPack() {
+        return startBuild(false);
+    }
+
+    private CompletableFuture<OperationResult> startBuild(boolean reload) {
+        if (closed) {
+            return failed("插件已停用");
+        }
+        if (pending != null) {
+            return failed("资源包正在构建中，请稍后重试");
+        }
+        long started = System.nanoTime();
+        List<InstrumentConfig> configs = instrumentConfigs;
+        ResourcePackSettings settings = null;
+        if (reload) {
+            Optional<YamlConfiguration> loaded = ConfigLoader.readConfigFile(configFile.toFile(), logger);
+            if (loaded.isEmpty()) {
+                return failed("读取 config.yml 失败，已保留当前配置");
+            }
+            settings = ConfigLoader.loadResourcePack(loaded.get(), logger);
+            configs = ConfigLoader.loadInstruments(loaded.get(), logger);
+        }
         if (!prepareInstrumentsDirectory()) {
-            return new OperationResult(false, "音色目录不可用，已保留当前状态");
+            return failed("音色目录不可用，已保留当前状态");
         }
-        InstrumentRegistry newRegistry = InstrumentRegistry.load(instrumentsDirectory, instrumentConfigs, logger);
-        PackArtifact newArtifact;
+        // 方块映射涉及 Bukkit API，先在主线程完成。工作线程只读取候选注册表。
+        InstrumentRegistry candidate = InstrumentRegistry.load(instrumentsDirectory, configs, logger);
+        BuildRequest request = new BuildRequest(candidate, configs, settings, started);
+        CompletableFuture<PreparedPack> work;
         try {
-            newArtifact = packBuilder.build(newRegistry.instruments());
-        } catch (IOException e) {
-            logger.log(Level.SEVERE, "重新生成资源包失败", e);
-            return new OperationResult(false, "重新生成资源包失败，已保留当前状态");
+            work = CompletableFuture.supplyAsync(() -> preparePack(candidate), worker);
+        } catch (RuntimeException e) {
+            logger.log(Level.SEVERE, "无法调度资源包构建", e);
+            return failed("无法启动资源包构建，已保留当前状态");
         }
-        logArtifact(newArtifact);
+        CompletableFuture<OperationResult> result = work.handleAsync((prepared, failure) -> {
+            if (closed) {
+                throw new CancellationException();
+            }
+            return finishBuild(request, prepared, failure);
+        }, mainThread);
+        pending = result;
+        // 清理回调独立于调用方持有的 future，即使调用方取消等待也不会破坏互斥。
+        return result.whenComplete((ignored, error) -> {
+            if (error != null) {
+                work.thenAccept(this::discard);
+                if (!closed) {
+                    logger.log(Level.SEVERE, "无法完成资源包构建", error);
+                }
+            }
+            pending = null;
+        }).copy();
+    }
 
-        registry = newRegistry;
-        currentArtifact = newArtifact;
-        packService.publish(newArtifact);
+    private PreparedPack preparePack(InstrumentRegistry candidate) {
+        try {
+            return packBuilder.prepare(candidate.instruments(), () -> closed);
+        } catch (IOException e) {
+            throw new CompletionException(e);
+        }
+    }
 
-        return new OperationResult(true, "资源包已生成（" + newArtifact.soundCount() + " 个声音事件，SHA-1 "
-                + newArtifact.sha1() + "）");
+    private OperationResult finishBuild(BuildRequest request, PreparedPack prepared, Throwable failure) {
+        if (failure != null) {
+            return buildFailure(failure);
+        }
+        PackArtifact artifact;
+        try (prepared) {
+            artifact = prepared.commit();
+        } catch (IOException | RuntimeException e) {
+            return buildFailure(e);
+        }
+
+        registry = request.registry();
+        instrumentConfigs = request.configs();
+        currentArtifact = artifact;
+
+        long millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - request.started());
+        String summary = "（" + artifact.soundCount() + " 个声音事件，耗时 " + millis
+                + " ms，SHA-1 " + artifact.sha1() + "）";
+        logger.info("资源包已生成" + summary);
+
+        try {
+            if (request.settings() != null) {
+                packService.reconfigure(request.settings());
+                logRegistrySummary(registry);
+            }
+            packService.publish(artifact);
+        } catch (RuntimeException e) {
+            logger.log(Level.SEVERE, "资源包已生成，但应用托管配置或下发失败", e);
+            return new OperationResult(false, "资源包已生成，但托管或下发失败，请查看日志");
+        }
+        String action = request.settings() == null ? "资源包已生成" : "配置和音色已重新加载，资源包已重新生成";
+        return new OperationResult(true, action + summary);
+    }
+
+    private OperationResult buildFailure(Throwable failure) {
+        logger.log(Level.SEVERE, "重新生成资源包失败", failure);
+        return new OperationResult(false, "重新生成资源包失败，已保留当前状态");
+    }
+
+    private void discard(PreparedPack prepared) {
+        try {
+            prepared.close();
+        } catch (IOException e) {
+            logger.log(Level.WARNING, "无法清理临时资源包", e);
+        }
+    }
+
+    private static CompletableFuture<OperationResult> failed(String message) {
+        return CompletableFuture.completedFuture(new OperationResult(false, message));
+    }
+
+    private record BuildRequest(InstrumentRegistry registry, List<InstrumentConfig> configs,
+                                ResourcePackSettings settings, long started) {
     }
 
     private boolean prepareInstrumentsDirectory() {

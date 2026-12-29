@@ -4,6 +4,7 @@ import io.github.broken_dog.notetone.instrument.Instrument;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -17,6 +18,7 @@ import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -40,8 +42,16 @@ public final class ResourcePackBuilder {
     }
 
     public PackArtifact build(Collection<Instrument> instruments) throws IOException {
+        try (PreparedPack prepared = prepare(instruments, () -> false)) {
+            return prepared.commit();
+        }
+    }
+
+    /** 只写中间目录和临时 ZIP。调用者负责提交或关闭结果，同一目录只允许一次构建。 */
+    public PreparedPack prepare(Collection<Instrument> instruments, BooleanSupplier cancelled) throws IOException {
+        checkCancelled(cancelled);
         Path generated = resourcePackDirectory.resolve("generated");
-        deleteRecursively(generated);
+        deleteRecursively(generated, cancelled);
         Files.createDirectories(generated);
 
         Path assetsDirectory = generated.resolve("assets").resolve(Instrument.SOUND_NAMESPACE);
@@ -55,6 +65,7 @@ public final class ResourcePackBuilder {
                 if (!instrument.isNoteAvailable(note)) {
                     continue;
                 }
+                checkCancelled(cancelled);
                 Path target = soundsDirectory
                         .resolve(instrument.name())
                         .resolve(Instrument.fileName(note));
@@ -72,16 +83,53 @@ public final class ResourcePackBuilder {
         Files.writeString(assetsDirectory.resolve("sounds.json"), soundsJson.toString(), StandardCharsets.UTF_8);
         Files.writeString(generated.resolve("pack.mcmeta"), packMeta(), StandardCharsets.UTF_8);
 
-        Path zipFile = zipFile();
         Path tempZip = Files.createTempFile(resourcePackDirectory, "notetone-resourcepack", ".zip.tmp");
         try {
-            writeZip(generated, tempZip);
-            replaceFile(tempZip, zipFile);
-        } finally {
-            Files.deleteIfExists(tempZip);
+            writeZip(generated, tempZip, cancelled);
+            PackArtifact artifact = new PackArtifact(zipFile(), sha1Hex(tempZip, cancelled), soundCount, Files.size(tempZip));
+            return new PreparedPack(tempZip, artifact);
+        } catch (IOException | RuntimeException | Error failure) {
+            try {
+                Files.deleteIfExists(tempZip);
+            } catch (IOException cleanup) {
+                failure.addSuppressed(cleanup);
+            }
+            throw failure;
+        }
+    }
+
+    /** 临时 ZIP 在正式替换前由本对象持有。 */
+    public static final class PreparedPack implements AutoCloseable {
+        private Path temporary;
+        private final PackArtifact artifact;
+
+        private PreparedPack(Path temporary, PackArtifact artifact) {
+            this.temporary = temporary;
+            this.artifact = artifact;
         }
 
-        return new PackArtifact(zipFile, sha1Hex(zipFile), soundCount, Files.size(zipFile));
+        public PackArtifact commit() throws IOException {
+            if (temporary == null) {
+                throw new IllegalStateException("临时资源包已提交或关闭");
+            }
+            replaceFile(temporary, artifact.zipFile());
+            temporary = null;
+            return artifact;
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (temporary != null) {
+                Files.deleteIfExists(temporary);
+                temporary = null;
+            }
+        }
+    }
+
+    private static void checkCancelled(BooleanSupplier cancelled) throws InterruptedIOException {
+        if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) {
+            throw new InterruptedIOException("资源包构建已取消");
+        }
     }
 
     private static void appendSoundEvent(StringBuilder json, Instrument instrument, int note) {
@@ -109,13 +157,14 @@ public final class ResourcePackBuilder {
                 """, PACK_FORMAT, PACK_FORMAT);
     }
 
-    private static void writeZip(Path sourceDirectory, Path zipFile) throws IOException {
+    private static void writeZip(Path sourceDirectory, Path zipFile, BooleanSupplier cancelled) throws IOException {
         List<Path> files;
         try (Stream<Path> walk = Files.walk(sourceDirectory)) {
             files = walk.filter(Files::isRegularFile).sorted().toList();
         }
         try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(zipFile))) {
             for (Path file : files) {
+                checkCancelled(cancelled);
                 String entryName = sourceDirectory.relativize(file).toString().replace('\\', '/');
                 ZipEntry entry = new ZipEntry(entryName);
                 entry.setTimeLocal(ZIP_ENTRY_TIME);
@@ -134,18 +183,19 @@ public final class ResourcePackBuilder {
         }
     }
 
-    private static void deleteRecursively(Path root) throws IOException {
+    private static void deleteRecursively(Path root, BooleanSupplier cancelled) throws IOException {
         if (!Files.exists(root)) {
             return;
         }
         try (Stream<Path> walk = Files.walk(root)) {
             for (Path path : walk.sorted(Comparator.reverseOrder()).toList()) {
+                checkCancelled(cancelled);
                 Files.deleteIfExists(path);
             }
         }
     }
 
-    private static String sha1Hex(Path file) throws IOException {
+    private static String sha1Hex(Path file, BooleanSupplier cancelled) throws IOException {
         MessageDigest digest;
         try {
             digest = MessageDigest.getInstance("SHA-1");
@@ -156,6 +206,7 @@ public final class ResourcePackBuilder {
             byte[] buffer = new byte[8192];
             int read;
             while ((read = in.read(buffer)) != -1) {
+                checkCancelled(cancelled);
                 digest.update(buffer, 0, read);
             }
         }

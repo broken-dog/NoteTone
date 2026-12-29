@@ -17,6 +17,7 @@ import org.bukkit.entity.Player;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
 public final class NotetoneCommand implements CommandExecutor, TabCompleter {
@@ -82,12 +83,12 @@ public final class NotetoneCommand implements CommandExecutor, TabCompleter {
     }
 
     private void handleReload(CommandSender sender) {
-        sendResult(sender, runtime.reload());
+        reportBuild(sender, runtime.reload(), "正在重新加载配置并构建资源包……");
     }
 
     private void handlePack(CommandSender sender, String[] args, String label) {
         if (args.length >= 2 && "build".equalsIgnoreCase(args[1])) {
-            sendResult(sender, runtime.rebuildPack());
+            reportBuild(sender, runtime.rebuildPack(), "正在构建资源包……");
             return;
         }
         sender.sendMessage(Component.text("用法: /" + label + " pack build", NamedTextColor.RED));
@@ -171,9 +172,18 @@ public final class NotetoneCommand implements CommandExecutor, TabCompleter {
         }
     }
 
-    private static void sendResult(CommandSender sender, NoteToneRuntime.OperationResult result) {
-        sender.sendMessage(Component.text(result.message(),
-                result.success() ? NamedTextColor.GREEN : NamedTextColor.RED));
+    private static void reportBuild(CommandSender sender, CompletableFuture<NoteToneRuntime.OperationResult> build,
+                                    String progress) {
+        if (!build.isDone()) {
+            sender.sendMessage(Component.text(progress, NamedTextColor.GRAY));
+        }
+        build.thenAccept(result -> {
+            if (sender instanceof Player player && !player.isOnline()) {
+                return;
+            }
+            sender.sendMessage(Component.text(result.message(),
+                    result.success() ? NamedTextColor.GREEN : NamedTextColor.RED));
+        });
     }
 
     private static void sendUsage(CommandSender sender, String label) {

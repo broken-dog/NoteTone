@@ -13,7 +13,10 @@ public final class NoteTone extends JavaPlugin {
     @Override
     public void onEnable() {
         saveDefaultConfig();
-        runtime = new NoteToneRuntime(getDataFolder().toPath(), getServer().getIp(), getLogger());
+        var scheduler = getServer().getScheduler();
+        runtime = new NoteToneRuntime(getDataFolder().toPath(), getServer().getIp(), getLogger(),
+                task -> scheduler.runTaskAsynchronously(this, task),
+                task -> scheduler.runTask(this, task));
 
         PluginManager pluginManager = getServer().getPluginManager();
         pluginManager.registerEvents(new NoteBlockListener(runtime::registry), this);
