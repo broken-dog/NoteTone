@@ -150,26 +150,42 @@ public final class NotetoneCommand implements CommandExecutor, TabCompleter {
 
     private void handleInfo(CommandSender sender) {
         InstrumentRegistry registry = runtime.registry();
-        sender.sendMessage(Component.text("NoteTone " + pluginVersion, NamedTextColor.GREEN));
-        sender.sendMessage(Component.text("播放行为: 原版（VANILLA）", NamedTextColor.GRAY));
-        sender.sendMessage(Component.text("音色: " + registry.instruments().size()
-                + " 个，方块映射: " + registry.mappedBlockCount() + " 个", NamedTextColor.GRAY));
-
+        int count = registry.instruments().size();
+        int available = registry.instruments().stream().mapToInt(Instrument::availableNoteCount).sum();
         PackArtifact artifact = runtime.currentArtifact();
-        if (artifact == null) {
-            sender.sendMessage(Component.text("资源包: 尚未生成", NamedTextColor.GRAY));
-        } else {
-            sender.sendMessage(Component.text("资源包: " + artifact.soundCount() + " 个声音事件，"
-                    + artifact.sizeBytes() + " 字节，SHA-1 " + artifact.sha1()
-                    + "（" + artifact.zipFile() + "）", NamedTextColor.GRAY));
-        }
         String url = runtime.packUrl();
-        if (url == null) {
-            sender.sendMessage(Component.text("资源包地址: 未启用（请检查 resource-pack.public-url / advertised-host / server-ip）",
-                    NamedTextColor.GRAY));
+
+        sender.sendMessage(Component.text("NoteTone " + pluginVersion, NamedTextColor.GREEN));
+        sender.sendMessage(Component.text("音色: " + count + " 个，方块映射: " + registry.mappedBlockCount()
+                + " 个，可用采样: " + available + "/" + count * Instrument.NOTE_COUNT, NamedTextColor.GRAY));
+        sender.sendMessage(Component.text("构建状态: " + (runtime.isBuilding() ? "构建中" : "空闲"), NamedTextColor.GRAY));
+        if (artifact == null) {
+            sender.sendMessage(Component.text("当前资源包: 尚未生成", NamedTextColor.GRAY));
         } else {
-            sender.sendMessage(Component.text("资源包地址: " + url, NamedTextColor.GRAY));
+            sender.sendMessage(Component.text("当前资源包: " + formatSize(artifact.sizeBytes())
+                    + "，" + artifact.soundCount() + " 个声音事件", NamedTextColor.GRAY));
+            sender.sendMessage(Component.text("SHA-1: " + artifact.sha1(), NamedTextColor.GRAY));
         }
+        sender.sendMessage(Component.text("内置 HTTP: "
+                + (runtime.packService().isHttpRunning() ? "运行中" : "未运行"), NamedTextColor.GRAY));
+        sender.sendMessage(Component.text("下载地址: " + (url == null ? "不可用" : url), NamedTextColor.GRAY));
+        if (artifact == null) {
+            sender.sendMessage(Component.text("暂不下发资源包（尚未生成）", NamedTextColor.GRAY));
+        } else if (artifact.soundCount() == 0) {
+            sender.sendMessage(Component.text("暂不下发资源包（没有可用采样）", NamedTextColor.GRAY));
+        } else if (url == null) {
+            sender.sendMessage(Component.text("暂不下发资源包（没有可用下载地址）", NamedTextColor.GRAY));
+        }
+    }
+
+    private static String formatSize(long bytes) {
+        if (bytes < 1024) {
+            return bytes + " B";
+        }
+        if (bytes < 1024 * 1024) {
+            return String.format(Locale.ROOT, "%.1f KiB", bytes / 1024.0);
+        }
+        return String.format(Locale.ROOT, "%.2f MiB", bytes / (1024.0 * 1024));
     }
 
     private static void reportBuild(CommandSender sender, CompletableFuture<NoteToneRuntime.OperationResult> build,

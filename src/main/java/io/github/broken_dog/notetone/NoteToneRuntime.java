@@ -85,6 +85,10 @@ public final class NoteToneRuntime {
         return currentArtifact;
     }
 
+    public boolean isBuilding() {
+        return pending != null;
+    }
+
     public String packUrl() {
         return packService.packUrl();
     }
@@ -113,7 +117,7 @@ public final class NoteToneRuntime {
         if (closed) {
             return failed("插件已停用");
         }
-        if (pending != null) {
+        if (isBuilding()) {
             return failed("资源包正在构建中，请稍后重试");
         }
         long started = System.nanoTime();
