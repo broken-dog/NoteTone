@@ -9,7 +9,10 @@ build
 
 # IntelliJ
 out/
-.idea
+.idea/
+!/.idea/
+/.idea/*
+!/.idea/icon.svg
 *.iml
 # mpeltonen/sbt-idea plugin
 .idea_modules/
