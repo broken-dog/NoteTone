@@ -22,6 +22,12 @@ java {
 }
 
 tasks {
+    jar {
+        from("LICENSE") {
+            into("META-INF")
+        }
+    }
+
     test {
         useJUnitPlatform()
     }
